@@ -58,10 +58,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--device', default='auto', help='auto, cuda, cuda:0, or cpu')
     parser.add_argument('--fp16', action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument('--model', help='Override model path')
-    parser.add_argument('--model-name', choices=['edsr', 'swinir'], default=None,
-                        help='Model architecture: edsr (default) or swinir')
+    parser.add_argument('--model-name', choices=['edsr', 'swinir', 'hat'], default=None,
+                        help='Model architecture: edsr, swinir, or hat')
     parser.add_argument('--swinir-tile', type=int, default=None, help='SwinIR tile size (default: 256)')
     parser.add_argument('--swinir-tile-overlap', type=int, default=None, help='SwinIR tile overlap (default: 32)')
+    parser.add_argument('--hat-tile', type=int, default=None, help='HAT tile size (default: 256)')
+    parser.add_argument('--hat-tile-overlap', type=int, default=None, help='HAT tile overlap (default: 32)')
+    parser.add_argument('--sharpen', type=float, default=None, help='Post-sharpen amount: 0=off, 0.3=light, 0.5=medium')
     parser.add_argument('--config', help='Override config.json path')
     parser.add_argument('--remove-bg', action='store_true', help='Remove near-white background')
     parser.add_argument('--overwrite', action='store_true', help='Overwrite existing outputs, never inputs')
@@ -94,6 +97,7 @@ def resolve_settings(args: argparse.Namespace) -> dict:
         'tile_core': args.tile_core or int(config['tile_core']),
         'tile_context': args.tile_context if args.tile_context is not None else int(config['tile_context']),
         'fp16': fp16,
+        'sharpen': args.sharpen if args.sharpen is not None else float(config.get('sharpen', 0.0)),
     }
     if not 0 <= settings['strength'] <= 1:
         raise ValueError('--strength must be between 0 and 1')
@@ -110,6 +114,8 @@ def output_suffix(mode: str, target: tuple[int, int], model_name: str = 'edsr') 
         return '_PHOTO_4x'
     if model_name == 'swinir':
         return '_SwinIR_4x'
+    if model_name == 'hat':
+        return '_HAT_4x'
     return '_EDSR_4x'
 
 
@@ -174,6 +180,11 @@ def main(argv: list[str] | None = None) -> int:
             engine.swinir_tile = args.swinir_tile
         if args.swinir_tile_overlap is not None:
             engine.swinir_tile_overlap = args.swinir_tile_overlap
+        if hasattr(engine, 'hat_tile'):
+            if args.hat_tile is not None:
+                engine.hat_tile = args.hat_tile
+            if args.hat_tile_overlap is not None:
+                engine.hat_tile_overlap = args.hat_tile_overlap
     except Exception as exc:
         parser.error(str(exc))
 
@@ -226,6 +237,7 @@ def main(argv: list[str] | None = None) -> int:
                 anti_halo=settings['anti_halo'],
                 anti_halo_amount=settings['anti_halo_amount'],
                 remove_background=args.remove_bg,
+                sharpen=settings['sharpen'],
                 progress=progress,
             )
             metadata['status'] = 'success'

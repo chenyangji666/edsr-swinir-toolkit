@@ -17,6 +17,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from swinir_network import SwinIR, build_swinir_classical_x4
+from hat_network import HAT, build_hat_classical_x4
 
 
 MODEL_SCALE = 4
@@ -24,6 +25,7 @@ SUPPORTED_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.bmp', '.webp', '.tif', '.tiff
 DEFAULT_CONFIG: dict[str, Any] = {
     'model_path': 'models/edsr_baseline_x4-6b446fab.pt',
     'swinir_model_path': 'models/001_classicalSR_DF2K_s64w8_SwinIR-M_x4.pth',
+    'hat_model_path': 'models/HAT_SRx4_ImageNet-pretrain.pth',
     'default_model': 'edsr',
     'default_mode': 'raw',
     'default_target': '3840x2160',
@@ -32,6 +34,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     'tile_context': 48,
     'swinir_tile': 256,
     'swinir_tile_overlap': 32,
+    'hat_tile': 256,
+    'hat_tile_overlap': 32,
     'ratio_strategy': 'stretch',
     'downscale': 'lanczos',
     'anti_halo': False,
@@ -128,6 +132,8 @@ def resolve_model_path(
 ) -> Path:
     if model_name == 'swinir':
         default_key = 'swinir_model_path'
+    elif model_name == 'hat':
+        default_key = 'hat_model_path'
     else:
         default_key = 'model_path'
     raw = Path(override).expanduser() if override else Path(str(config.get(default_key, config['model_path']))).expanduser()
@@ -289,6 +295,19 @@ def apply_luminance_anti_halo(base: np.ndarray, enhanced: np.ndarray, amount: fl
     return output
 
 
+def apply_unsharp_mask(image: np.ndarray, amount: float = 0.5, radius: float = 2.0) -> np.ndarray:
+    """Apply unsharp mask sharpening on luminance channel only (no color shift)."""
+    amount = float(np.clip(amount, 0.0, 2.0))
+    if amount == 0:
+        return image
+    ycc = cv2.cvtColor(image, cv2.COLOR_BGR2YCrCb)
+    y = ycc[:, :, 0].astype(np.float32)
+    y_blur = cv2.GaussianBlur(y, (0, 0), radius)
+    y_sharp = np.clip(y * (1.0 + amount) - y_blur * amount, 0, 255).astype(np.uint8)
+    ycc[:, :, 0] = y_sharp
+    return cv2.cvtColor(ycc, cv2.COLOR_YCrCb2BGR)
+
+
 def remove_near_white_background(image: np.ndarray) -> np.ndarray:
     if image.ndim != 3 or image.shape[2] not in {3, 4}:
         raise ValueError('Background removal expects BGR or BGRA image')
@@ -313,7 +332,7 @@ class EDSREngine:
         self.model_path = resolve_model_path(self.config, self.config_path, model_path, self.model_name)
         self.device = self._resolve_device(device)
         # SwinIR (Transformer) 不支持 FP16，强制 FP32
-        self.use_fp16 = bool(use_fp16 and self.device.type == 'cuda' and self.model_name != 'swinir')
+        self.use_fp16 = bool(use_fp16 and self.device.type == 'cuda' and self.model_name not in ('swinir', 'hat'))
 
         if self.model_name == 'swinir':
             self.model = build_swinir_classical_x4().to(self.device)
@@ -327,6 +346,20 @@ class EDSREngine:
             self.swinir_tile = int(self.config.get('swinir_tile', 256))
             self.swinir_tile_overlap = int(self.config.get('swinir_tile_overlap', 32))
             self.swinir_window_size = 8
+        elif self.model_name == 'hat':
+            self.model = build_hat_classical_x4().to(self.device)
+            ckpt = torch.load(self.model_path, map_location=self.device, weights_only=False)
+            if isinstance(ckpt, dict) and 'params_ema' in ckpt:
+                self.model.load_state_dict(ckpt['params_ema'], strict=True)
+            elif isinstance(ckpt, dict) and 'params' in ckpt:
+                self.model.load_state_dict(ckpt['params'], strict=True)
+            elif isinstance(ckpt, dict) and 'state_dict' in ckpt:
+                self.model.load_state_dict(ckpt['state_dict'], strict=True)
+            else:
+                self.model.load_state_dict(ckpt, strict=True)
+            self.hat_tile = int(self.config.get('hat_tile', 256))
+            self.hat_tile_overlap = int(self.config.get('hat_tile_overlap', 32))
+            self.hat_window_size = 16
         else:
             self.model = EDSROfficial(16, 64, MODEL_SCALE).to(self.device)
             state = torch.load(self.model_path, map_location=self.device, weights_only=True)
@@ -369,6 +402,18 @@ class EDSREngine:
     def _infer_swinir_tile(self, tile_bgr: np.ndarray) -> np.ndarray:
         """SwinIR tile inference: input [0,255] BGR → output [0,255] BGR.
         SwinIR expects float32 [0,1] RGB input and outputs [0,1] RGB."""
+        rgb = np.ascontiguousarray(tile_bgr[:, :, ::-1]).astype(np.float32) / 255.0
+        tensor = torch.from_numpy(rgb).permute(2, 0, 1).unsqueeze(0).to(self.device)
+        tensor = tensor.half() if self.use_fp16 else tensor.float()
+        with torch.inference_mode():
+            sr = self.model(tensor)
+        output = sr.squeeze(0).permute(1, 2, 0).float().cpu().numpy()
+        output = np.clip(output * 255.0, 0, 255)
+        return np.rint(output).astype(np.uint8)[:, :, ::-1]
+
+    def _infer_hat_tile(self, tile_bgr: np.ndarray) -> np.ndarray:
+        """HAT tile inference: input [0,255] BGR → output [0,255] BGR.
+        HAT expects float32 [0,1] RGB input and outputs [0,1] RGB."""
         rgb = np.ascontiguousarray(tile_bgr[:, :, ::-1]).astype(np.float32) / 255.0
         tensor = torch.from_numpy(rgb).permute(2, 0, 1).unsqueeze(0).to(self.device)
         tensor = tensor.half() if self.use_fp16 else tensor.float()
@@ -421,6 +466,55 @@ class EDSREngine:
                     tile_idx += 1
                     if progress:
                         progress(tile_idx, total_tiles, f'swinir tile {tile_idx}/{total_tiles}')
+
+        output = output.div_(weight.clamp(min=1e-8))
+        result = output.squeeze(0).permute(1, 2, 0).float().cpu().numpy()
+        result = np.clip(result * 255.0, 0, 255)
+        return np.rint(result).astype(np.uint8)[:, :, ::-1]
+
+    def _upscale_hat(
+        self,
+        image: np.ndarray,
+        tile_size: int = 256,
+        tile_overlap: int = 32,
+        progress: ProgressCallback | None = None,
+    ) -> np.ndarray:
+        """Tile-based HAT inference with weighted-average blending."""
+        height, width = image.shape[:2]
+        scale = MODEL_SCALE
+        window_size = self.hat_window_size
+        tile = min(tile_size, height, width)
+        assert tile % window_size == 0, f'tile size must be a multiple of window_size ({window_size})'
+
+        stride = tile - tile_overlap
+        h_idx_list = list(range(0, height - tile, stride)) + [height - tile]
+        w_idx_list = list(range(0, width - tile, stride)) + [width - tile]
+
+        output = torch.zeros(1, 3, height * scale, width * scale, device=self.device,
+                             dtype=torch.float16 if self.use_fp16 else torch.float32)
+        weight = torch.zeros_like(output)
+        total_tiles = len(h_idx_list) * len(w_idx_list)
+        tile_idx = 0
+
+        with torch.inference_mode():
+            for h_idx in h_idx_list:
+                for w_idx in w_idx_list:
+                    tile_bgr = image[h_idx:h_idx + tile, w_idx:w_idx + tile]
+                    rgb = np.ascontiguousarray(tile_bgr[:, :, ::-1]).astype(np.float32) / 255.0
+                    inp = torch.from_numpy(rgb).permute(2, 0, 1).unsqueeze(0).to(self.device)
+                    inp = inp.half() if self.use_fp16 else inp.float()
+
+                    out_patch = self.model(inp)
+
+                    h_out = h_idx * scale
+                    w_out = w_idx * scale
+                    ph, pw = out_patch.shape[2], out_patch.shape[3]
+                    output[:, :, h_out:h_out + ph, w_out:w_out + pw].add_(out_patch)
+                    weight[:, :, h_out:h_out + ph, w_out:w_out + pw].add_(1.0)
+
+                    tile_idx += 1
+                    if progress:
+                        progress(tile_idx, total_tiles, f'hat tile {tile_idx}/{total_tiles}')
 
         output = output.div_(weight.clamp(min=1e-8))
         result = output.squeeze(0).permute(1, 2, 0).float().cpu().numpy()
@@ -523,6 +617,26 @@ class EDSREngine:
                 'swinir_tile': swinir_tile,
                 'swinir_tile_overlap': swinir_overlap,
             }
+        elif self.model_name == 'hat':
+            hat_tile = self.hat_tile
+            hat_overlap = self.hat_tile_overlap
+            while True:
+                try:
+                    output = self._upscale_hat(image, hat_tile, hat_overlap, progress)
+                    break
+                except torch.OutOfMemoryError:
+                    if self.device.type != 'cuda' or hat_tile <= 128:
+                        raise
+                    torch.cuda.empty_cache()
+                    hat_tile = max(128, hat_tile // 2)
+                    # Ensure tile is multiple of window_size (16)
+                    hat_tile = (hat_tile // self.hat_window_size) * self.hat_window_size
+                    if progress:
+                        progress(0, 0, f'CUDA OOM; retrying with hat tile {hat_tile}')
+            tile_info = {
+                'hat_tile': hat_tile,
+                'hat_tile_overlap': hat_overlap,
+            }
         else:
             if tile_core < 64:
                 raise ValueError('tile_core must be at least 64')
@@ -599,6 +713,7 @@ class EDSREngine:
         anti_halo: bool = True,
         anti_halo_amount: float = 0.35,
         remove_background: bool = False,
+        sharpen: float = 0.0,
         progress: ProgressCallback | None = None,
     ) -> ProcessResult:
         normalized_mode = mode.lower()
@@ -616,6 +731,11 @@ class EDSREngine:
             ).astype(np.uint8)
 
         sr, inference = self.upscale_4x(bgr, tile_core, tile_context, progress)
+
+        # Post-processing sharpening (unsharp mask)
+        if sharpen > 0:
+            sr = apply_unsharp_mask(sr, sharpen)
+
         if normalized_mode == 'ppt':
             final_size = parse_target_size(target_size)
             output = self.build_ppt_output(
@@ -656,6 +776,7 @@ class EDSREngine:
             'anti_halo_amount': round(float(anti_halo_amount), 4),
             'alpha_preserved': alpha is not None,
             'remove_background': bool(remove_background),
+            'sharpen': round(float(sharpen), 2),
             'device': str(self.device),
             'device_name': self.device_name,
             'fp16': self.use_fp16,

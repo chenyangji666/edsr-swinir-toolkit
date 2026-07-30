@@ -1,6 +1,7 @@
 {
   "model_path": "models/edsr_baseline_x4-6b446fab.pt",
   "swinir_model_path": "models/001_classicalSR_DF2K_s64w8_SwinIR-M_x4.pth",
+  "hat_model_path": "models/HAT_SRx4_ImageNet-pretrain.pth",
   "default_model": "swinir",
   "default_mode": "raw",
   "default_target": "3840x2160",
@@ -9,10 +10,13 @@
   "tile_context": 48,
   "swinir_tile": 256,
   "swinir_tile_overlap": 32,
+  "hat_tile": 256,
+  "hat_tile_overlap": 32,
   "ratio_strategy": "stretch",
   "downscale": "lanczos",
   "anti_halo": false,
   "anti_halo_amount": 0.35,
+  "sharpen": 0.5,
   "use_fp16": false,
   "output_dir": "outputs"
 }

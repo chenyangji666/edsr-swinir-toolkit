@@ -32,6 +32,7 @@ MODE_LABELS = {
 MODEL_LABELS = {
     'EDSR Baseline': 'edsr',
     'SwinIR-M': 'swinir',
+    'HAT': 'hat',
 }
 PRESETS = {
     '极致清晰': (1.00, False),
@@ -87,6 +88,8 @@ class EDSRApp:
         self.anti_halo_var = tk.BooleanVar(value=bool(self.config['anti_halo']))
         self.fp16_var = tk.BooleanVar(value=bool(self.config['use_fp16']))
         self.remove_bg_var = tk.BooleanVar(value=False)
+        self.sharpen_amount_var = tk.DoubleVar(value=float(self.config.get('sharpen', 0.5)))
+        self.sharpen_text_var = tk.StringVar(value=f'锐化{self.sharpen_amount_var.get():.1f}')
         self.status_var = tk.StringVar(value='正在加载模型...')
         self.detail_var = tk.StringVar(value='')
         self.selection_var = tk.StringVar(value='尚未选择图片')
@@ -213,7 +216,10 @@ class EDSRApp:
         options.grid(row=4, column=0, columnspan=4, sticky='w', pady=(7, 0))
         ttk.Checkbutton(options, text='轻量抗光晕', variable=self.anti_halo_var).pack(side=tk.LEFT, padx=(0, 18))
         ttk.Checkbutton(options, text='FP16加速', variable=self.fp16_var).pack(side=tk.LEFT, padx=(0, 18))
-        ttk.Checkbutton(options, text='去除近白背景', variable=self.remove_bg_var).pack(side=tk.LEFT)
+        ttk.Checkbutton(options, text='去除近白背景', variable=self.remove_bg_var).pack(side=tk.LEFT, padx=(0, 18))
+        ttk.Label(options, text='锐化').pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Scale(options, from_=0.0, to=1.0, variable=self.sharpen_amount_var, command=self.update_sharpen_label, length=100).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Label(options, textvariable=self.sharpen_text_var, width=6).pack(side=tk.LEFT)
         panel.columnconfigure(2, weight=1)
 
     def _build_model_panel(self, parent: ttk.Frame) -> None:
@@ -256,6 +262,13 @@ class EDSRApp:
 
     def update_strength_label(self, _value=None) -> None:
         self.strength_text_var.set(f'{self.strength_var.get() * 100:.0f}%')
+
+    def update_sharpen_label(self, _value=None) -> None:
+        v = self.sharpen_amount_var.get()
+        if v < 0.05:
+            self.sharpen_text_var.set('锐化关')
+        else:
+            self.sharpen_text_var.set(f'锐化{v:.1f}')
 
     def apply_preset(self, _event=None) -> None:
         strength, anti_halo = PRESETS[self.preset_var.get()]
@@ -407,6 +420,7 @@ class EDSRApp:
                 'anti_halo': bool(self.anti_halo_var.get()),
                 'fp16': bool(self.fp16_var.get()),
                 'remove_background': bool(self.remove_bg_var.get()),
+                'sharpen': float(self.sharpen_amount_var.get()),
                 'model_path': self.model_path_var.get(),
                 'tile_core': int(self.config['tile_core']),
                 'tile_context': int(self.config['tile_context']),
@@ -489,6 +503,7 @@ class EDSRApp:
                         anti_halo=settings['anti_halo'],
                         anti_halo_amount=settings['anti_halo_amount'],
                         remove_background=settings['remove_background'],
+                        sharpen=settings['sharpen'],
                         progress=progress,
                     )
                     metadata['status'] = 'success'
