@@ -1,0 +1,28 @@
+# Model weights (too large for GitHub)
+models/*.pt
+models/*.pth
+
+# Output files
+outputs/
+
+# Benchmark outputs (large image files)
+benchmark_outputs/
+
+# Embedded old repo
+EDSR_工具包 - 开源版/
+
+# Node modules
+ppt_build/node_modules/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+Thumbs.db
+.DS_Store

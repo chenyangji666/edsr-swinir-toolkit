@@ -1,0 +1,33 @@
+Windows Registry Editor Version 5.00
+
+; 为PNG图片添加右键菜单
+[HKEY_CLASSES_ROOT\SystemFileAssociations\.png\shell\EDSR处理]
+@="用EDSR AI增强"
+"Icon"="C:\\Users\\12860\\Desktop\\EDSR_工具包\\edsr_icon.ico"
+
+[HKEY_CLASSES_ROOT\SystemFileAssociations\.png\shell\EDSR处理\command]
+@="\"C:\\Users\\12860\\AppData\\Local\\Programs\\Python\\Python313\\pythonw.exe\" \"C:\\Users\\12860\\Desktop\\EDSR_工具包\\EDSR_GUI_Perfect.py\" \"%1\""
+
+; 为JPG图片添加右键菜单
+[HKEY_CLASSES_ROOT\SystemFileAssociations\.jpg\shell\EDSR处理]
+@="用EDSR AI增强"
+"Icon"="C:\\Users\\12860\\Desktop\\EDSR_工具包\\edsr_icon.ico"
+
+[HKEY_CLASSES_ROOT\SystemFileAssociations\.jpg\shell\EDSR处理\command]
+@="\"C:\\Users\\12860\\AppData\\Local\\Programs\\Python\\Python313\\pythonw.exe\" \"C:\\Users\\12860\\Desktop\\EDSR_工具包\\EDSR_GUI_Perfect.py\" \"%1\""
+
+; 为JPEG图片添加右键菜单
+[HKEY_CLASSES_ROOT\SystemFileAssociations\.jpeg\shell\EDSR处理]
+@="用EDSR AI增强"
+"Icon"="C:\\Users\\12860\\Desktop\\EDSR_工具包\\edsr_icon.ico"
+
+[HKEY_CLASSES_ROOT\SystemFileAssociations\.jpeg\shell\EDSR处理\command]
+@="\"C:\\Users\\12860\\AppData\\Local\\Programs\\Python\\Python313\\pythonw.exe\" \"C:\\Users\\12860\\Desktop\\EDSR_工具包\\EDSR_GUI_Perfect.py\" \"%1\""
+
+; 为BMP图片添加右键菜单
+[HKEY_CLASSES_ROOT\SystemFileAssociations\.bmp\shell\EDSR处理]
+@="用EDSR AI增强"
+"Icon"="C:\\Users\\12860\\Desktop\\EDSR_工具包\\edsr_icon.ico"
+
+[HKEY_CLASSES_ROOT\SystemFileAssociations\.bmp\shell\EDSR处理\command]
+@="\"C:\\Users\\12860\\AppData\\Local\\Programs\\Python\\Python313\\pythonw.exe\" \"C:\\Users\\12860\\Desktop\\EDSR_工具包\\EDSR_GUI_Perfect.py\" \"%1\""

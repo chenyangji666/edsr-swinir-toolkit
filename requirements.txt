@@ -1,0 +1,7 @@
+numpy>=2.0
+opencv-python>=4.10
+Pillow>=10.0
+psutil>=7.0
+tkinterdnd2>=0.4
+# Install the appropriate CUDA or CPU build of torch separately.
+torch>=2.7
